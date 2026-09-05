@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Watchlist - Watchlist Social</title>
+    <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+    <div class="dashboard-container">
+        <!-- Navbar -->
+        <div class="navbar">
+            <h2>📺 My Watchlist</h2>
+            <div class="user-info">
+                <!-- Will be populated by JavaScript -->
+            </div>
+        </div>
+        
+        <!-- Navigation Links -->
+        <div class="nav-links">
+            <a href="dashboard.html">🏠 Dashboard</a>
+            <a href="recommendations.html">✨ Recommendations</a>
+            <a href="profile.html">👤 Profile</a>
+            <a href="community.html">👥 Community</a>
+        </div>
+        
+        <!-- Main Content -->
+        <div class="main-content">
+            <!-- Already Watched -->
+            <div class="card">
+                <h3>✅ Already Watched</h3>
+                <div class="card-content" id="watchedContainer">
+                    <p>Loading...</p>
+                </div>
+            </div>
+            
+            <!-- Wishlist -->
+            <div class="card">
+                <h3>🎯 Wishlist</h3>
+                <div class="card-content" id="wishlistContainer">
+                    <p>Loading...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="../js/api.js"></script>
+    <script src="../js/auth.js"></script>
+    <script src="../js/watchlist.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            watchlist.init();
+            // Setup navbar
+            const user = JSON.parse(localStorage.getItem('currentUser'));
+            document.querySelector('.user-info').innerHTML = `
+                <span>Welcome, <strong>${user.username}</strong></span>
+                <button onclick="auth.logout()" class="btn">Logout</button>
+            `;
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Profile - Watchlist Social</title>
+    <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+    <div class="dashboard-container">
+        <!-- Navbar -->
+        <div class="navbar">
+            <h2>👤 My Profile</h2>
+            <div class="user-info">
+                <!-- Will be populated by JavaScript -->
+            </div>
+        </div>
+        
+        <!-- Navigation Links -->
+        <div class="nav-links">
+            <a href="dashboard.html">🏠 Dashboard</a>
+            <a href="watchlist.html">📺 My Watchlist</a>
+            <a href="recommendations.html">✨ Recommendations</a>
+            <a href="community.html">👥 Community</a>
+        </div>
+        
+        <!-- Main Content -->
+        <div class="main-content" style="grid-template-columns: 1fr;">
+            <!-- Profile Card -->
+            <div class="card profile-section">
+                <div class="profile-header">
+                    <div class="profile-avatar" id="profileAvatar">👤</div>
+                    <div class="profile-info">
+                        <h3 id="profileUsername">Loading...</h3>
+                        <p id="profileEmail" style="color: #666; font-size: 14px;"></p>
+                        <div class="profile-stats">
+                            <div class="stat">
+                                <div class="stat-value" id="watchedCount">0</div>
+                                <div class="stat-label">Watched</div>
+                            </div>
+                            <div class="stat">
+                                <div class="stat-value" id="wishlistCount">0</div>
+                                <div class="stat-label">Wishlist</div>
+                            </div>
+                            <div class="stat">
+                                <div class="stat-value" id="avgRating">0</div>
+                                <div class="stat-label">Avg Rating</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Edit Profile Form -->
+                <div style="margin-top: 30px; padding-top: 30px; border-top: 1px solid #eee;">
+                    <h4>Edit Profile</h4>
+                    <form id="editProfileForm">
+                        <div class="form-group">
+                            <label for="fullName">Full Name</label>
+                            <input type="text" id="fullName" name="full_name">
+                        </div>
+                        <div class="form-group">
+                            <label for="bio">Bio</label>
+                            <textarea id="bio" name="bio" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px; font-family: inherit;" rows="4"></textarea>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Save Changes</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="../js/api.js"></script>
+    <script src="../js/auth.js"></script>
+    <script>
+        async function loadProfile() {
+            try {
+                const user = JSON.parse(localStorage.getItem('currentUser'));
+                const profile = await api.users.getProfile(user.id);
+                
+                document.getElementById('profileUsername').textContent = profile.username;
+                document.getElementById('profileEmail').textContent = profile.email;
+                document.getElementById('watchedCount').textContent = profile.watched_count || 0;
+                document.getElementById('wishlistCount').textContent = profile.wishlist_count || 0;
+                document.getElementById('avgRating').textContent = profile.average_rating || 0;
+                document.getElementById('fullName').value = profile.full_name || '';
+                document.getElementById('bio').value = profile.bio || '';
+                
+                // Setup navbar
+                document.querySelector('.user-info').innerHTML = `
+                    <span>Welcome, <strong>${user.username}</strong></span>
+                    <button onclick="auth.logout()" class="btn">Logout</button>
+                `;
+            } catch (error) {
+                console.error('Error loading profile:', error);
+            }
+        }
+        
+        document.addEventListener('DOMContentLoaded', () => {
+            loadProfile();
+            
+            document.getElementById('editProfileForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                try {
+                    const user = JSON.parse(localStorage.getItem('currentUser'));
+                    await api.users.updateProfile(user.id, {
+                        full_name: document.getElementById('fullName').value,
+                        bio: document.getElementById('bio').value
+                    });
+                    alert('Profile updated successfully!');
+                    loadProfile();
+                } catch (error) {
+                    alert('Error updating profile: ' + error.message);
+                }
+            });
+        });
+    </script>
+</body>
+</html>

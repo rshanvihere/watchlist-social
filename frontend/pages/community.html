@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Community - Watchlist Social</title>
+    <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+    <div class="dashboard-container">
+        <!-- Navbar -->
+        <div class="navbar">
+            <h2>👥 Community</h2>
+            <div class="user-info">
+                <!-- Will be populated by JavaScript -->
+            </div>
+        </div>
+        
+        <!-- Navigation Links -->
+        <div class="nav-links">
+            <a href="dashboard.html">🏠 Dashboard</a>
+            <a href="watchlist.html">📺 My Watchlist</a>
+            <a href="recommendations.html">✨ Recommendations</a>
+            <a href="profile.html">👤 Profile</a>
+        </div>
+        
+        <!-- Main Content -->
+        <div class="main-content">
+            <!-- Find Similar Users -->
+            <div class="card">
+                <h3>🎯 Users with Similar Taste</h3>
+                <p style="color: #666; font-size: 14px; margin-bottom: 15px;">
+                    Find people who have watched the same movies as you!
+                </p>
+                <div class="card-content" id="similarUsersContainer">
+                    <p>Loading...</p>
+                </div>
+            </div>
+            
+            <!-- Your Connections -->
+            <div class="card">
+                <h3>🔗 Your Connections</h3>
+                <div class="card-content" id="connectionsContainer">
+                    <p>Loading...</p>
+                </div>
+            </div>
+            
+            <!-- Search Users -->
+            <div class="card" style="grid-column: 1 / -1;">
+                <h3>🔍 Search Users</h3>
+                <div class="search-bar">
+                    <input type="text" id="searchUserInput" placeholder="Search by username...">
+                    <button onclick="searchUsers()">Search</button>
+                </div>
+                <div class="card-content" id="searchResultsContainer"></div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="../js/api.js"></script>
+    <script src="../js/auth.js"></script>
+    <script>
+        let currentUserId = null;
+        
+        async function init() {
+            const user = JSON.parse(localStorage.getItem('currentUser'));
+            currentUserId = user.id;
+            
+            // Setup navbar
+            document.querySelector('.user-info').innerHTML = `
+                <span>Welcome, <strong>${user.username}</strong></span>
+                <button onclick="auth.logout()" class="btn">Logout</button>
+            `;
+            
+            await loadSimilarUsers();
+            await loadConnections();
+        }
+        
+        async function loadSimilarUsers() {
+            try {
+                const users = await api.social.findSimilarUsers(currentUserId);
+                displayUsers(users, 'similarUsersContainer', true);
+            } catch (error) {
+                console.error('Error loading similar users:', error);
+            }
+        }
+        
+        async function loadConnections() {
+            try {
+                const users = await api.social.getConnections(currentUserId);
+                if (users.length === 0) {
+                    document.getElementById('connectionsContainer').innerHTML = '<p style="text-align: center; color: #999;">No connections yet. Connect with users you find!</p>';
+                } else {
+                    displayUsers(users, 'connectionsContainer', false);
+                }
+            } catch (error) {
+                console.error('Error loading connections:', error);
+            }
+        }
+        
+        function displayUsers(users, containerId, showConnectBtn) {
+            const container = document.getElementById(containerId);
+            
+            if (!users || users.length === 0) {
+                container.innerHTML = '<p style="text-align: center; color: #999;">No users found</p>';
+                return;
+            }
+            
+            container.innerHTML = users.map(user => `
+                <div class="media-item">
+                    <h4>@${user.username}</h4>
+                    <p>${user.full_name || 'No name provided'}</p>
+                    ${user.bio ? `<p style="color: #666; font-size: 14px;">${user.bio}</p>` : ''}
+                    <div style="margin-top: 10px; display: flex; gap: 10px;">
+                        <a href="profile.html?user=${user.id}" class="btn" style="flex: 1; padding: 8px; text-decoration: none; text-align: center; background: #3498db;">View Profile</a>
+                        ${showConnectBtn ? `<button onclick="connectUser(${user.id})" class="btn" style="flex: 1; padding: 8px; background: #27ae60;">Connect</button>` : ''}
+                    </div>
+                </div>
+            `).join('');
+        }
+        
+        async function connectUser(userId) {
+            try {
+                await api.social.connectUser(currentUserId, userId);
+                alert('Connected successfully!');
+                await loadSimilarUsers();
+                await loadConnections();
+            } catch (error) {
+                alert('Error: ' + error.message);
+            }
+        }
+        
+        async function searchUsers() {
+            const query = document.getElementById('searchUserInput').value.trim();
+            if (!query) {
+                document.getElementById('searchResultsContainer').innerHTML = '';
+                return;
+            }
+            
+            try {
+                const users = await api.users.search(query);
+                displayUsers(users, 'searchResultsContainer', true);
+            } catch (error) {
+                console.error('Error searching users:', error);
+            }
+        }
+        
+        document.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>

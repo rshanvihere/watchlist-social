@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Watchlist Social</title>
+    <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+    <div class="dashboard-container">
+        <!-- Navbar -->
+        <div class="navbar">
+            <h2>🎬 Dashboard</h2>
+            <div class="user-info">
+                <!-- Will be populated by JavaScript -->
+            </div>
+        </div>
+        
+        <!-- Navigation Links -->
+        <div class="nav-links">
+            <a href="watchlist.html">📺 My Watchlist</a>
+            <a href="recommendations.html">✨ Recommendations</a>
+            <a href="profile.html">👤 Profile</a>
+            <a href="community.html">👥 Community</a>
+        </div>
+        
+        <!-- Main Content -->
+        <div class="main-content">
+            <!-- All Media Section -->
+            <div class="card">
+                <h3>📽️ Browse Media</h3>
+                <div class="search-bar">
+                    <input type="text" id="searchInput" placeholder="Search movies/series...">
+                    <button onclick="app.loadAllMedia()">Search</button>
+                </div>
+                <div class="card-content" id="allMediaContainer">
+                    <p>Loading...</p>
+                </div>
+            </div>
+            
+            <!-- Quick Stats -->
+            <div class="card">
+                <h3>📊 Your Stats</h3>
+                <div id="statsContainer" style="padding: 20px; text-align: center;">
+                    <p>Loading...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="../js/api.js"></script>
+    <script src="../js/main.js"></script>
+    <script>
+        // Load user stats on page load
+        async function loadStats() {
+            try {
+                const user = JSON.parse(localStorage.getItem('currentUser'));
+                const profile = await api.users.getProfile(user.id);
+                
+                const statsContainer = document.getElementById('statsContainer');
+                statsContainer.innerHTML = `
+                    <div class="profile-stats">
+                        <div class="stat">
+                            <div class="stat-value">${profile.watched_count}</div>
+                            <div class="stat-label">Watched</div>
+                        </div>
+                        <div class="stat">
+                            <div class="stat-value">${profile.wishlist_count}</div>
+                            <div class="stat-label">Wishlist</div>
+                        </div>
+                        <div class="stat">
+                            <div class="stat-value">${profile.average_rating}</div>
+                            <div class="stat-label">Avg Rating</div>
+                        </div>
+                    </div>
+                `;
+            } catch (error) {
+                console.error('Error loading stats:', error);
+            }
+        }
+        
+        document.addEventListener('DOMContentLoaded', loadStats);
+    </script>
+</body>
+</html>
