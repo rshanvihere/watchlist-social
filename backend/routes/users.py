@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 from models import db, User, Watchlist
+from datetime import datetime
 
 users_bp = Blueprint('users', __name__)
 
@@ -46,6 +47,10 @@ def update_user_profile(user_id):
         if 'profile_picture' in data:
             user.profile_picture = data['profile_picture']
         
+        if 'country' in data:
+            user.country = data['country']
+        
+        user.updated_at = datetime.utcnow()
         db.session.commit()
         
         return jsonify({

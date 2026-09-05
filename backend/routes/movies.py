@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
-from models import db, Media, Genre, Watchlist, User
+from models import db, Media, Genre, Watchlist, User, MediaRating, BoxOffice, CountryBoxOffice
 from utils.validators import validate_rating
+from utils.ai_recommendations import generate_ai_review_summary
 from datetime import datetime
 
 movies_bp = Blueprint('movies', __name__)
@@ -38,6 +39,77 @@ def get_media(media_id):
             return jsonify({'error': 'Media not found'}), 404
         
         return jsonify(media.to_dict()), 200
+    
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# Get media with detailed ratings and box office
+@movies_bp.route('/<int:media_id>/details', methods=['GET'])
+def get_media_details(media_id):
+    try:
+        media = Media.query.get(media_id)
+        
+        if not media:
+            return jsonify({'error': 'Media not found'}), 404
+        
+        media_dict = media.to_dict()
+        
+        # Get ratings with AI summaries
+        if media.ratings:
+            ratings_dict = media.ratings.to_dict()
+            # Ensure AI summaries are generated
+            if not ratings_dict.get('ai_critics_summary') and ratings_dict.get('rotten_tomatoes_critics'):
+                ratings_dict['ai_critics_summary'] = generate_ai_review_summary('critics', ratings_dict['rotten_tomatoes_critics'])
+            if not ratings_dict.get('ai_audience_summary') and ratings_dict.get('rotten_tomatoes_audience'):
+                ratings_dict['ai_audience_summary'] = generate_ai_review_summary('audience', ratings_dict['rotten_tomatoes_audience'])
+            media_dict['ratings'] = ratings_dict
+        
+        # Get box office data
+        if media.box_office:
+            media_dict['box_office'] = media.box_office.to_dict()
+        
+        return jsonify(media_dict), 200
+    
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# Get country-wise box office for a user's country
+@movies_bp.route('/<int:media_id>/box-office/country/<int:user_id>', methods=['GET'])
+def get_country_box_office(media_id, user_id):
+    try:
+        user = User.query.get(user_id)
+        if not user or not user.country:
+            return jsonify({'error': 'User not found or country not set'}), 404
+        
+        media = Media.query.get(media_id)
+        if not media:
+            return jsonify({'error': 'Media not found'}), 404
+        
+        # Get box office for user's country
+        country_box_office = CountryBoxOffice.query.filter_by(
+            media_id=media_id,
+            country_name=user.country
+        ).first()
+        
+        if not country_box_office:
+            return jsonify({'message': 'No box office data available for your country'}), 404
+        
+        return jsonify(country_box_office.to_dict()), 200
+    
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# Get all country box office data for a media
+@movies_bp.route('/<int:media_id>/box-office/all-countries', methods=['GET'])
+def get_all_country_box_office(media_id):
+    try:
+        media = Media.query.get(media_id)
+        if not media:
+            return jsonify({'error': 'Media not found'}), 404
+        
+        country_data = CountryBoxOffice.query.filter_by(media_id=media_id).all()
+        
+        return jsonify([c.to_dict() for c in country_data]), 200
     
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -167,12 +239,12 @@ def get_genres():
 def add_sample_media():
     try:
         sample_media = [
-            {'title': 'Breaking Bad', 'description': 'A high school chemistry teacher turned meth kingpin', 'type': 'series', 'release_year': 2008, 'genres': ['Drama', 'Thriller', 'Crime']},
-            {'title': 'The Witcher', 'description': 'A lone monster hunter navigates a dangerous world', 'type': 'series', 'release_year': 2019, 'genres': ['Fantasy', 'Adventure', 'Action']},
-            {'title': 'Inception', 'description': 'A thief who steals corporate secrets through dreams', 'type': 'movie', 'release_year': 2010, 'genres': ['Sci-Fi', 'Action', 'Thriller']},
-            {'title': 'The Notebook', 'description': 'A poor yet passionate young man falls in love', 'type': 'movie', 'release_year': 2004, 'genres': ['Romance', 'Drama']},
-            {'title': 'Stranger Things', 'description': 'Young friends witness supernatural events in their town', 'type': 'series', 'release_year': 2016, 'genres': ['Supernatural', 'Drama', 'Sci-Fi']},
-            {'title': 'Parasite', 'description': 'A poor family schemes to infiltrate a wealthy household', 'type': 'movie', 'release_year': 2019, 'genres': ['Drama', 'Thriller']}
+            {'title': 'Breaking Bad', 'description': 'A high school chemistry teacher turned meth kingpin', 'type': 'series', 'release_year': 2008, 'runtime': 47, 'genres': ['Drama', 'Thriller', 'Crime']},
+            {'title': 'The Witcher', 'description': 'A lone monster hunter navigates a dangerous world', 'type': 'series', 'release_year': 2019, 'runtime': 60, 'genres': ['Fantasy', 'Adventure', 'Action']},
+            {'title': 'Inception', 'description': 'A thief who steals corporate secrets through dreams', 'type': 'movie', 'release_year': 2010, 'runtime': 148, 'genres': ['Sci-Fi', 'Action', 'Thriller']},
+            {'title': 'The Notebook', 'description': 'A poor yet passionate young man falls in love', 'type': 'movie', 'release_year': 2004, 'runtime': 123, 'genres': ['Romance', 'Drama']},
+            {'title': 'Stranger Things', 'description': 'Young friends witness supernatural events in their town', 'type': 'series', 'release_year': 2016, 'runtime': 50, 'genres': ['Supernatural', 'Drama', 'Sci-Fi']},
+            {'title': 'Parasite', 'description': 'A poor family schemes to infiltrate a wealthy household', 'type': 'movie', 'release_year': 2019, 'runtime': 132, 'genres': ['Drama', 'Thriller']}
         ]
         
         added_count = 0
@@ -183,7 +255,8 @@ def add_sample_media():
                     title=item['title'],
                     description=item['description'],
                     type=item['type'],
-                    release_year=item['release_year']
+                    release_year=item['release_year'],
+                    runtime_minutes=item.get('runtime')
                 )
                 
                 for genre_name in item['genres']:
@@ -197,6 +270,154 @@ def add_sample_media():
         db.session.commit()
         
         return jsonify({'message': f'Added {added_count} sample media items', 'count': added_count}), 201
+    
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+# Add media ratings (for admin/testing)
+@movies_bp.route('/<int:media_id>/ratings', methods=['POST'])
+def add_media_ratings(media_id):
+    try:
+        data = request.get_json()
+        media = Media.query.get(media_id)
+        
+        if not media:
+            return jsonify({'error': 'Media not found'}), 404
+        
+        # Check if ratings already exist
+        existing_rating = MediaRating.query.filter_by(media_id=media_id).first()
+        
+        if existing_rating:
+            # Update existing
+            existing_rating.imdb_rating = data.get('imdb_rating', existing_rating.imdb_rating)
+            existing_rating.imdb_votes = data.get('imdb_votes', existing_rating.imdb_votes)
+            existing_rating.rotten_tomatoes_critics = data.get('rotten_tomatoes_critics', existing_rating.rotten_tomatoes_critics)
+            existing_rating.rotten_tomatoes_audience = data.get('rotten_tomatoes_audience', existing_rating.rotten_tomatoes_audience)
+            existing_rating.critics_consensus = data.get('critics_consensus')
+            existing_rating.audience_summary = data.get('audience_summary')
+            
+            # Generate AI summaries
+            if existing_rating.rotten_tomatoes_critics:
+                existing_rating.ai_critics_summary = generate_ai_review_summary('critics', existing_rating.rotten_tomatoes_critics)
+            if existing_rating.rotten_tomatoes_audience:
+                existing_rating.ai_audience_summary = generate_ai_review_summary('audience', existing_rating.rotten_tomatoes_audience)
+            
+            db.session.commit()
+        else:
+            # Create new
+            rating = MediaRating(
+                media_id=media_id,
+                imdb_rating=data.get('imdb_rating'),
+                imdb_votes=data.get('imdb_votes'),
+                rotten_tomatoes_critics=data.get('rotten_tomatoes_critics'),
+                rotten_tomatoes_audience=data.get('rotten_tomatoes_audience'),
+                critics_consensus=data.get('critics_consensus'),
+                audience_summary=data.get('audience_summary')
+            )
+            
+            # Generate AI summaries
+            if rating.rotten_tomatoes_critics:
+                rating.ai_critics_summary = generate_ai_review_summary('critics', rating.rotten_tomatoes_critics)
+            if rating.rotten_tomatoes_audience:
+                rating.ai_audience_summary = generate_ai_review_summary('audience', rating.rotten_tomatoes_audience)
+            
+            db.session.add(rating)
+            db.session.commit()
+        
+        return jsonify({
+            'message': 'Ratings added successfully',
+            'ratings': (existing_rating or rating).to_dict()
+        }), 201
+    
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+# Add box office data
+@movies_bp.route('/<int:media_id>/box-office', methods=['POST'])
+def add_box_office(media_id):
+    try:
+        data = request.get_json()
+        media = Media.query.get(media_id)
+        
+        if not media:
+            return jsonify({'error': 'Media not found'}), 404
+        
+        existing_bo = BoxOffice.query.filter_by(media_id=media_id).first()
+        
+        if existing_bo:
+            existing_bo.worldwide_gross = data.get('worldwide_gross', existing_bo.worldwide_gross)
+            existing_bo.domestic_gross = data.get('domestic_gross', existing_bo.domestic_gross)
+            existing_bo.international_gross = data.get('international_gross', existing_bo.international_gross)
+            existing_bo.production_budget = data.get('production_budget', existing_bo.production_budget)
+            existing_bo.net_profit = data.get('net_profit') or (existing_bo.worldwide_gross - (data.get('production_budget') or existing_bo.production_budget))
+            existing_bo.release_date = data.get('release_date')
+            db.session.commit()
+        else:
+            box_office = BoxOffice(
+                media_id=media_id,
+                worldwide_gross=data.get('worldwide_gross'),
+                domestic_gross=data.get('domestic_gross'),
+                international_gross=data.get('international_gross'),
+                production_budget=data.get('production_budget'),
+                net_profit=data.get('net_profit'),
+                release_date=data.get('release_date')
+            )
+            db.session.add(box_office)
+            db.session.commit()
+        
+        return jsonify({
+            'message': 'Box office data added successfully',
+            'box_office': (existing_bo or box_office).to_dict()
+        }), 201
+    
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+# Add country-wise box office
+@movies_bp.route('/<int:media_id>/box-office/country', methods=['POST'])
+def add_country_box_office(media_id):
+    try:
+        data = request.get_json()
+        media = Media.query.get(media_id)
+        
+        if not media:
+            return jsonify({'error': 'Media not found'}), 404
+        
+        country_code = data.get('country_code')
+        country_name = data.get('country_name')
+        
+        if not country_code or not country_name:
+            return jsonify({'error': 'Country code and name required'}), 400
+        
+        existing_country_bo = CountryBoxOffice.query.filter_by(
+            media_id=media_id,
+            country_code=country_code
+        ).first()
+        
+        if existing_country_bo:
+            existing_country_bo.gross_collection = data.get('gross_collection')
+            existing_country_bo.net_collection = data.get('net_collection')
+            existing_country_bo.release_date = data.get('release_date')
+            db.session.commit()
+        else:
+            country_bo = CountryBoxOffice(
+                media_id=media_id,
+                country_code=country_code,
+                country_name=country_name,
+                gross_collection=data.get('gross_collection'),
+                net_collection=data.get('net_collection'),
+                release_date=data.get('release_date')
+            )
+            db.session.add(country_bo)
+            db.session.commit()
+        
+        return jsonify({
+            'message': 'Country box office data added successfully',
+            'country_box_office': (existing_country_bo or country_bo).to_dict()
+        }), 201
     
     except Exception as e:
         db.session.rollback()
