@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify
 from models import db, Media, Genre, Watchlist, User, MediaRating, BoxOffice, CountryBoxOffice
 from utils.validators import validate_rating
 from utils.ai_recommendations import generate_ai_review_summary
+from utils.external_media import get_media_external_data
 from datetime import datetime
 
 movies_bp = Blueprint('movies', __name__)
@@ -71,6 +72,100 @@ def get_media_details(media_id):
         return jsonify(media_dict), 200
     
     except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# New endpoint: fetch external ratings and providers (TMDB + OMDb) on-demand
+@movies_bp.route('/<int:media_id>/external', methods=['GET'])
+def get_media_external(media_id):
+    try:
+        media = Media.query.get(media_id)
+        if not media:
+            return jsonify({'error': 'Media not found'}), 404
+
+        external = get_media_external_data(media)
+
+        # Parse OMDb-style ratings array into our MediaRating fields
+        ratings_list = external.get('ratings', []) or []
+        imdb_rating = None
+        imdb_votes = None
+        rotten_critics = None
+        rotten_audience = None
+        metacritic = None
+
+        for r in ratings_list:
+            src = (r.get('source') or '').lower()
+            val = r.get('value')
+            if not val:
+                continue
+            try:
+                if 'internet movie database' in src or 'imdb' in src:
+                    # format like "7.8/10"
+                    imdb_rating = float(val.split('/')[0])
+                elif 'rotten tomatoes' in src:
+                    # format like "91%"
+                    if '%' in val:
+                        rotten_critics = float(val.strip().replace('%', ''))
+                    else:
+                        try:
+                            rotten_critics = float(val)
+                        except Exception:
+                            pass
+                elif 'metacritic' in src:
+                    # format like "75/100"
+                    metacritic = float(val.split('/')[0])
+            except Exception:
+                # ignore parse errors
+                pass
+
+        # Also check for top-level imdb fields if available via OMDb response (helper currently doesn't include them)
+        # Update or create MediaRating record
+        existing = MediaRating.query.filter_by(media_id=media_id).first()
+        saved_rating = None
+        if existing:
+            updated = False
+            if imdb_rating is not None and existing.imdb_rating != imdb_rating:
+                existing.imdb_rating = imdb_rating
+                updated = True
+            if imdb_votes is not None and existing.imdb_votes != imdb_votes:
+                existing.imdb_votes = imdb_votes
+                updated = True
+            if rotten_critics is not None and existing.rotten_tomatoes_critics != rotten_critics:
+                existing.rotten_tomatoes_critics = rotten_critics
+                updated = True
+            if rotten_audience is not None and existing.rotten_tomatoes_audience != rotten_audience:
+                existing.rotten_tomatoes_audience = rotten_audience
+                updated = True
+            if metacritic is not None:
+                # store metacritic into critics_consensus temporarily if desired, but better to leave in audience_summary
+                existing.critics_consensus = existing.critics_consensus or None
+                updated = updated or False
+            if updated:
+                db.session.commit()
+            saved_rating = existing
+        else:
+            # create only if we have some data
+            if any([imdb_rating, imdb_votes, rotten_critics, rotten_audience, metacritic]):
+                new_rating = MediaRating(
+                    media_id=media_id,
+                    imdb_rating=imdb_rating,
+                    imdb_votes=imdb_votes,
+                    rotten_tomatoes_critics=rotten_critics,
+                    rotten_tomatoes_audience=rotten_audience,
+                    critics_consensus=None,
+                    audience_summary=None
+                )
+                db.session.add(new_rating)
+                db.session.commit()
+                saved_rating = new_rating
+
+        response = {
+            'external': external,
+            'saved_ratings': saved_rating.to_dict() if saved_rating else (existing.to_dict() if existing else None)
+        }
+
+        return jsonify(response), 200
+    except Exception as e:
+        db.session.rollback()
         return jsonify({'error': str(e)}), 500
 
 # Get country-wise box office for a user's country
@@ -239,11 +334,11 @@ def get_genres():
 def add_sample_media():
     try:
         sample_media = [
-            {'title': 'Breaking Bad', 'description': 'A high school chemistry teacher turned meth kingpin', 'type': 'series', 'release_year': 2008, 'runtime': 47, 'genres': ['Drama', 'Thriller', 'Crime']},
-            {'title': 'The Witcher', 'description': 'A lone monster hunter navigates a dangerous world', 'type': 'series', 'release_year': 2019, 'runtime': 60, 'genres': ['Fantasy', 'Adventure', 'Action']},
-            {'title': 'Inception', 'description': 'A thief who steals corporate secrets through dreams', 'type': 'movie', 'release_year': 2010, 'runtime': 148, 'genres': ['Sci-Fi', 'Action', 'Thriller']},
+            {'title': 'Breaking Bad', 'description': 'A high school chemistry teacher turned meth kingpin', 'type': 'series', 'release_year': 2008, 'runtime': 47, 'genres': ['Drama', 'Thriller']},
+            {'title': 'The Witcher', 'description': 'A lone monster hunter navigates a dangerous world', 'type': 'series', 'release_year': 2019, 'runtime': 60, 'genres': ['Fantasy', 'Adventure']},
+            {'title': 'Inception', 'description': 'A thief who steals corporate secrets through dreams', 'type': 'movie', 'release_year': 2010, 'runtime': 148, 'genres': ['Sci-Fi', 'Action']},
             {'title': 'The Notebook', 'description': 'A poor yet passionate young man falls in love', 'type': 'movie', 'release_year': 2004, 'runtime': 123, 'genres': ['Romance', 'Drama']},
-            {'title': 'Stranger Things', 'description': 'Young friends witness supernatural events in their town', 'type': 'series', 'release_year': 2016, 'runtime': 50, 'genres': ['Supernatural', 'Drama', 'Sci-Fi']},
+            {'title': 'Stranger Things', 'description': 'Young friends witness supernatural events in their town', 'type': 'series', 'release_year': 2016, 'runtime': 50, 'genres': ['Supernatural', 'Drama']},
             {'title': 'Parasite', 'description': 'A poor family schemes to infiltrate a wealthy household', 'type': 'movie', 'release_year': 2019, 'runtime': 132, 'genres': ['Drama', 'Thriller']}
         ]
         
