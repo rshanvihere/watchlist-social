@@ -2,14 +2,17 @@ import json
 import os
 import re
 from typing import Any, Dict, List
+from urllib.parse import quote
 
 import requests
+from bs4 import BeautifulSoup
 
 TMDB_API_KEY = os.getenv("TMDB_API_KEY", "")
 OMDB_API_KEY = os.getenv("OMDB_API_KEY", "")
 TMDB_REGION = os.getenv("TMDB_REGION", "US")
 TMDB_BASE_URL = "https://api.themoviedb.org/3"
 OMDB_BASE_URL = "http://www.omdbapi.com/"
+WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 
 
 def find_tmdb_match(title: str, year: int | None = None) -> Dict[str, Any] | None:
@@ -110,7 +113,6 @@ def parse_awards(awards_text: str) -> List[Dict[str, Any]]:
         year_match = re.search(r"\b(19|20)\d{2}\b", clause)
         year = year_match.group(0) if year_match else None
 
-        # Example: Won 4 Oscars
         match = re.search(r"won\s+(\d+)\s+(.+?)(?:\s*$)", clause, re.I)
         if match:
             count, award_name = match.groups()
@@ -123,7 +125,6 @@ def parse_awards(awards_text: str) -> List[Dict[str, Any]]:
             })
             continue
 
-        # Example: Nominated for 2 Oscars
         match = re.search(r"nominated\s+for\s+(\d+)\s+(.+?)(?:\s*$)", clause, re.I)
         if match:
             count, award_name = match.groups()
@@ -136,7 +137,6 @@ def parse_awards(awards_text: str) -> List[Dict[str, Any]]:
             })
             continue
 
-        # Example: Another 152 wins & 204 nominations
         match = re.search(r"another\s+(\d+)\s+wins?\s*&\s*(\d+)\s+nominations?", clause, re.I)
         if match:
             wins, nominations = match.groups()
@@ -152,7 +152,6 @@ def parse_awards(awards_text: str) -> List[Dict[str, Any]]:
             })
             continue
 
-        # Example: 4 wins & 1 nomination
         match = re.search(r"(\d+)\s+wins?\s*&\s*(\d+)\s+nominations?", clause, re.I)
         if match:
             wins, nominations = match.groups()
@@ -168,7 +167,16 @@ def parse_awards(awards_text: str) -> List[Dict[str, Any]]:
             })
             continue
 
-        # Fallback for unstructured data
+        if re.search(r"won\s+\d+\s+oscar|nominated\s+for\s+\d+\s+oscar|won\s+\d+\s+award|nominated\s+for\s+\d+\s+award", clause, re.I):
+            entries.append({
+                "award": "Award",
+                "result": "unknown",
+                "count": None,
+                "year": year,
+                "raw": clause,
+            })
+            continue
+
         entries.append({
             "award": "Award",
             "result": "unknown",
@@ -208,9 +216,115 @@ def fetch_omdb_data(title: str, year: int | None = None) -> Dict[str, Any]:
             "awards_parsed": awards_parsed,
             "imdb_rating": data.get("imdbRating"),
             "imdb_votes": data.get("imdbVotes"),
+            "imdb_id": data.get("imdbID"),
         }
     except Exception:
         return {"ratings": [], "awards_raw": None, "awards_parsed": []}
+
+
+def wikipedia_search_title(title: str, year: int | None = None) -> str | None:
+    q = title.strip()
+    if year:
+        q = f"{q} {year}"
+    params = {
+        "action": "query",
+        "list": "search",
+        "srsearch": q,
+        "format": "json",
+        "utf8": 1,
+        "srlimit": 5,
+    }
+    try:
+        response = requests.get(WIKIPEDIA_API, params=params, timeout=15)
+        response.raise_for_status()
+        results = response.json().get("query", {}).get("search", [])
+        if not results:
+            return None
+
+        for item in results:
+            snippet = item.get("snippet", "")
+            if year and str(year) in item.get("title", ""):
+                return item.get("title")
+            if year and str(year) in snippet:
+                return item.get("title")
+        return results[0].get("title")
+    except Exception:
+        return None
+
+
+def wikipedia_parse_awards_page(title: str) -> List[Dict[str, Any]]:
+    if not title:
+        return []
+
+    params = {
+        "action": "query",
+        "prop": "extracts",
+        "explaintext": 1,
+        "titles": title,
+        "format": "json",
+        "redirects": 1,
+    }
+    try:
+        response = requests.get(WIKIPEDIA_API, params=params, timeout=15)
+        response.raise_for_status()
+        pages = response.json().get("query", {}).get("pages", {})
+        page = next(iter(pages.values()), {})
+        content = page.get("extract", "")
+        if not content:
+            return []
+
+        lines = content.splitlines()
+        award_sections = []
+        capture = False
+        for line in lines:
+            lower = line.lower()
+            if re.search(r"award|accolade|nominations?", lower):
+                if "awards" in lower or "accolades" in lower:
+                    capture = True
+                    award_sections.append(line)
+                    continue
+            if capture:
+                award_sections.append(line)
+                if len(award_sections) > 60:
+                    break
+
+        if not award_sections:
+            return []
+
+        detail_items: List[Dict[str, Any]] = []
+        for line in award_sections:
+            if not line.strip():
+                continue
+            if re.search(r"won|nominated|award|accolade|oscar|bafta|emmy|golden globe|cannes|festival", line, re.I):
+                match = re.search(r"(Won|Nominated).*?(?:for|in)\s+(.+?)(?:\.|$)", line, re.I)
+                if match:
+                    result, category = match.groups()
+                    detail_items.append({
+                        "award_name": "Award",
+                        "year": re.search(r"\b(19|20)\d{2}\b", line),
+                        "category": category.strip() if category else None,
+                        "result": "won" if result.lower() == "won" else "nominated",
+                        "raw": line.strip(),
+                    })
+                    continue
+                if re.search(r"(Academy|Golden Globe|BAFTA|Emmy|Cannes|Palme|Screen Actors Guild|Critics Choice)", line, re.I):
+                    detail_items.append({
+                        "award_name": re.search(r"(Academy|Golden Globe|BAFTA|Emmy|Cannes|Palme|Screen Actors Guild|Critics Choice)", line, re.I).group(0),
+                        "year": re.search(r"\b(19|20)\d{2}\b", line).group(0) if re.search(r"\b(19|20)\d{2}\b", line) else None,
+                        "category": None,
+                        "result": "won" if "won" in line.lower() else "nominated" if "nominated" in line.lower() else "unknown",
+                        "raw": line.strip(),
+                    })
+
+        return detail_items[:20]
+    except Exception:
+        return []
+
+
+def get_imdb_awards_url(imdb_id: str | None) -> str | None:
+    if not imdb_id:
+        return None
+    return f"https://www.imdb.com/title/{imdb_id}/awards"
 
 
 def get_media_external_data(media) -> Dict[str, Any]:
@@ -222,12 +336,29 @@ def get_media_external_data(media) -> Dict[str, Any]:
     providers = get_tmdb_watch_providers(tmdb_id) if tmdb_id else []
     omdb_data = fetch_omdb_data(media.title, media.release_year)
 
+    awards_raw = omdb_data.get("awards_raw")
+    awards_parsed = omdb_data.get("awards_parsed", [])
+    awards_detailed = []
+    awards_source_url = None
+
+    # Best-effort Wikipedia lookup for detailed award names/categories
+    wiki_title = wikipedia_search_title(media.title, media.release_year)
+    if wiki_title:
+        awards_detailed = wikipedia_parse_awards_page(wiki_title)
+        awards_source_url = f"https://en.wikipedia.org/wiki/{quote(wiki_title.replace(' ', '_'))}"
+
+    imdb_id = omdb_data.get("imdb_id")
+    imdb_awards_url = get_imdb_awards_url(imdb_id)
+
     return {
         "media_id": media.id,
         "title": media.title,
         "tmdb_id": tmdb_id,
         "ratings": omdb_data.get("ratings", []),
         "providers": providers,
-        "awards_raw": omdb_data.get("awards_raw"),
-        "awards_parsed": omdb_data.get("awards_parsed", []),
+        "awards_raw": awards_raw,
+        "awards_parsed": awards_parsed,
+        "awards_detailed": awards_detailed,
+        "awards_source_url": awards_source_url,
+        "imdb_awards_url": imdb_awards_url,
     }
