@@ -64,6 +64,10 @@ const api = {
         getById(mediaId) {
             return api.request(`/movies/${mediaId}`);
         },
+
+        getExternal(mediaId) {
+            return api.request(`/movies/${mediaId}/external`);
+        },
         
         addToWatchlist(userId, mediaId, status = 'wishlist') {
             return api.request('/movies/watchlist/add', 'POST', {
