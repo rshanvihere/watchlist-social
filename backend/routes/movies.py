@@ -1,5 +1,6 @@
+import json
 from flask import Blueprint, request, jsonify
-from models import db, Media, Genre, Watchlist, User, MediaRating, BoxOffice, CountryBoxOffice
+from models import db, Media, Genre, Watchlist, User, MediaRating, BoxOffice, CountryBoxOffice, MediaAward
 from utils.validators import validate_rating
 from utils.ai_recommendations import generate_ai_review_summary
 from utils.external_media import get_media_external_data
@@ -58,14 +59,15 @@ def get_media_details(media_id):
         # Get ratings with AI summaries
         if media.ratings:
             ratings_dict = media.ratings.to_dict()
-            # Ensure AI summaries are generated
             if not ratings_dict.get('ai_critics_summary') and ratings_dict.get('rotten_tomatoes_critics'):
                 ratings_dict['ai_critics_summary'] = generate_ai_review_summary('critics', ratings_dict['rotten_tomatoes_critics'])
             if not ratings_dict.get('ai_audience_summary') and ratings_dict.get('rotten_tomatoes_audience'):
                 ratings_dict['ai_audience_summary'] = generate_ai_review_summary('audience', ratings_dict['rotten_tomatoes_audience'])
             media_dict['ratings'] = ratings_dict
         
-        # Get box office data
+        if media.awards:
+            media_dict['awards'] = media.awards.to_dict()
+        
         if media.box_office:
             media_dict['box_office'] = media.box_office.to_dict()
         
@@ -74,7 +76,6 @@ def get_media_details(media_id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-# New endpoint: fetch external ratings and providers (TMDB + OMDb) on-demand
 @movies_bp.route('/<int:media_id>/external', methods=['GET'])
 def get_media_external(media_id):
     try:
@@ -84,85 +85,92 @@ def get_media_external(media_id):
 
         external = get_media_external_data(media)
 
-        # Parse OMDb-style ratings array into our MediaRating fields
+        # Save ratings if available
         ratings_list = external.get('ratings', []) or []
         imdb_rating = None
-        imdb_votes = None
         rotten_critics = None
         rotten_audience = None
-        metacritic = None
 
-        for r in ratings_list:
-            src = (r.get('source') or '').lower()
-            val = r.get('value')
-            if not val:
+        for rating in ratings_list:
+            source = (rating.get('source') or '').lower()
+            value = rating.get('value')
+            if not value:
                 continue
             try:
-                if 'internet movie database' in src or 'imdb' in src:
-                    # format like "7.8/10"
-                    imdb_rating = float(val.split('/')[0])
-                elif 'rotten tomatoes' in src:
-                    # format like "91%"
-                    if '%' in val:
-                        rotten_critics = float(val.strip().replace('%', ''))
+                if 'internet movie database' in source or 'imdb' in source:
+                    imdb_rating = float(value.split('/')[0])
+                elif 'rotten tomatoes' in source:
+                    if '%' in value:
+                        rotten_critics = float(value.strip().replace('%', ''))
                     else:
-                        try:
-                            rotten_critics = float(val)
-                        except Exception:
-                            pass
-                elif 'metacritic' in src:
-                    # format like "75/100"
-                    metacritic = float(val.split('/')[0])
+                        rotten_critics = float(value)
+                elif 'metacritic' in source:
+                    pass
             except Exception:
-                # ignore parse errors
                 pass
 
-        # Also check for top-level imdb fields if available via OMDb response (helper currently doesn't include them)
-        # Update or create MediaRating record
-        existing = MediaRating.query.filter_by(media_id=media_id).first()
-        saved_rating = None
-        if existing:
-            updated = False
-            if imdb_rating is not None and existing.imdb_rating != imdb_rating:
-                existing.imdb_rating = imdb_rating
-                updated = True
-            if imdb_votes is not None and existing.imdb_votes != imdb_votes:
-                existing.imdb_votes = imdb_votes
-                updated = True
-            if rotten_critics is not None and existing.rotten_tomatoes_critics != rotten_critics:
-                existing.rotten_tomatoes_critics = rotten_critics
-                updated = True
-            if rotten_audience is not None and existing.rotten_tomatoes_audience != rotten_audience:
-                existing.rotten_tomatoes_audience = rotten_audience
-                updated = True
-            if metacritic is not None:
-                # store metacritic into critics_consensus temporarily if desired, but better to leave in audience_summary
-                existing.critics_consensus = existing.critics_consensus or None
-                updated = updated or False
-            if updated:
-                db.session.commit()
-            saved_rating = existing
+        existing_rating = MediaRating.query.filter_by(media_id=media_id).first()
+        if existing_rating:
+            if imdb_rating is not None:
+                existing_rating.imdb_rating = imdb_rating
+            if rotten_critics is not None:
+                existing_rating.rotten_tomatoes_critics = rotten_critics
+            db.session.commit()
+            saved_rating = existing_rating
+        elif any([imdb_rating, rotten_critics, rotten_audience]):
+            new_rating = MediaRating(
+                media_id=media_id,
+                imdb_rating=imdb_rating,
+                rotten_tomatoes_critics=rotten_critics,
+                rotten_tomatoes_audience=rotten_audience,
+            )
+            db.session.add(new_rating)
+            db.session.commit()
+            saved_rating = new_rating
         else:
-            # create only if we have some data
-            if any([imdb_rating, imdb_votes, rotten_critics, rotten_audience, metacritic]):
-                new_rating = MediaRating(
-                    media_id=media_id,
-                    imdb_rating=imdb_rating,
-                    imdb_votes=imdb_votes,
-                    rotten_tomatoes_critics=rotten_critics,
-                    rotten_tomatoes_audience=rotten_audience,
-                    critics_consensus=None,
-                    audience_summary=None
-                )
-                db.session.add(new_rating)
+            saved_rating = existing_rating
+
+        # Save awards if available
+        awards_raw = external.get('awards_raw')
+        awards_parsed = external.get('awards_parsed') or []
+        if awards_raw or awards_parsed:
+            notable_awards = []
+            for item in awards_parsed[:10]:
+                if item.get('award') and item.get('award') != 'Award':
+                    label = item.get('award')
+                    if item.get('result') == 'won':
+                        notable_awards.append(f"{label} - won {item.get('count')}" if isinstance(item.get('count'), int) else f"{label} - won")
+                    elif item.get('result') == 'nominated':
+                        notable_awards.append(f"{label} - nominated {item.get('count')}" if isinstance(item.get('count'), int) else f"{label} - nominated")
+                    elif isinstance(item.get('count'), dict):
+                        notable_awards.append(f"{label} - {item['count'].get('wins')} wins, {item['count'].get('nominations')} nominations")
+            existing_award = MediaAward.query.filter_by(media_id=media_id).first()
+            payload = json.dumps(awards_parsed) if awards_parsed else None
+            award_summary = '\n'.join(notable_awards)
+            if existing_award:
+                existing_award.raw_text = awards_raw
+                existing_award.parsed_summary = payload
+                existing_award.notable_awards = award_summary
                 db.session.commit()
-                saved_rating = new_rating
+            else:
+                new_award = MediaAward(
+                    media_id=media_id,
+                    raw_text=awards_raw,
+                    parsed_summary=payload,
+                    notable_awards=award_summary,
+                )
+                db.session.add(new_award)
+                db.session.commit()
 
         response = {
             'external': external,
-            'saved_ratings': saved_rating.to_dict() if saved_rating else (existing.to_dict() if existing else None)
+            'saved_ratings': saved_rating.to_dict() if saved_rating else None,
         }
-
+        if awards_raw or awards_parsed:
+            response['awards'] = {
+                'raw': awards_raw,
+                'parsed': awards_parsed,
+            }
         return jsonify(response), 200
     except Exception as e:
         db.session.rollback()
@@ -180,7 +188,6 @@ def get_country_box_office(media_id, user_id):
         if not media:
             return jsonify({'error': 'Media not found'}), 404
         
-        # Get box office for user's country
         country_box_office = CountryBoxOffice.query.filter_by(
             media_id=media_id,
             country_name=user.country
@@ -380,11 +387,9 @@ def add_media_ratings(media_id):
         if not media:
             return jsonify({'error': 'Media not found'}), 404
         
-        # Check if ratings already exist
         existing_rating = MediaRating.query.filter_by(media_id=media_id).first()
         
         if existing_rating:
-            # Update existing
             existing_rating.imdb_rating = data.get('imdb_rating', existing_rating.imdb_rating)
             existing_rating.imdb_votes = data.get('imdb_votes', existing_rating.imdb_votes)
             existing_rating.rotten_tomatoes_critics = data.get('rotten_tomatoes_critics', existing_rating.rotten_tomatoes_critics)
@@ -392,7 +397,6 @@ def add_media_ratings(media_id):
             existing_rating.critics_consensus = data.get('critics_consensus')
             existing_rating.audience_summary = data.get('audience_summary')
             
-            # Generate AI summaries
             if existing_rating.rotten_tomatoes_critics:
                 existing_rating.ai_critics_summary = generate_ai_review_summary('critics', existing_rating.rotten_tomatoes_critics)
             if existing_rating.rotten_tomatoes_audience:
@@ -400,7 +404,6 @@ def add_media_ratings(media_id):
             
             db.session.commit()
         else:
-            # Create new
             rating = MediaRating(
                 media_id=media_id,
                 imdb_rating=data.get('imdb_rating'),
@@ -411,7 +414,6 @@ def add_media_ratings(media_id):
                 audience_summary=data.get('audience_summary')
             )
             
-            # Generate AI summaries
             if rating.rotten_tomatoes_critics:
                 rating.ai_critics_summary = generate_ai_review_summary('critics', rating.rotten_tomatoes_critics)
             if rating.rotten_tomatoes_audience:
