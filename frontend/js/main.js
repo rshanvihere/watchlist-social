@@ -49,6 +49,30 @@ const app = {
         return mapped ? `<div class="media-rating-block">${mapped}</div>` : '';
     },
 
+    formatExternalAwards(externalData) {
+        const awards = externalData?.awards?.parsed || externalData?.external?.awards_parsed || [];
+        if (!awards.length) return '';
+
+        const awardEntries = awards
+            .slice(0, 2)
+            .map((award) => {
+                if (award.result === 'wins_and_nominations') {
+                    const count = award.count || {};
+                    return `<div class="award-line"><strong>🏆</strong> ${count.wins || 0} wins, ${count.nominations || 0} nominations</div>`;
+                }
+
+                const countText = typeof award.count === 'number'
+                    ? `${award.count}`
+                    : 'Award';
+                const yearText = award.year ? ` (${award.year})` : '';
+                const action = award.result === 'won' ? 'won' : (award.result === 'nominated' ? 'nominated' : 'recognized');
+                return `<div class="award-line"><strong>🏆</strong> ${award.award || 'Award'}${yearText}: ${action} ${countText}</div>`;
+            })
+            .join('');
+
+        return awardEntries ? `<div class="media-awards">${awardEntries}</div>` : '';
+    },
+
     formatExternalProviders(externalData) {
         const providers = externalData?.external?.providers || [];
         if (!providers.length) return '';
@@ -93,9 +117,10 @@ const app = {
                 if (!card) return;
 
                 const ratingHtml = this.formatExternalRatings(detail);
+                const awardHtml = this.formatExternalAwards(detail);
                 const providerHtml = this.formatExternalProviders(detail);
-                const merged = `${ratingHtml}${providerHtml}`;
-                card.innerHTML = merged || '<div class="media-external-empty">No external ratings or streaming data found.</div>';
+                const merged = `${ratingHtml}${awardHtml}${providerHtml}`;
+                card.innerHTML = merged || '<div class="media-external-empty">No external ratings, awards, or streaming data found.</div>';
             } catch (error) {
                 console.warn(`No external metadata for media ${media.id}:`, error);
             }
