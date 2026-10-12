@@ -70,6 +70,7 @@ class Media(db.Model):
     ratings = db.relationship('MediaRating', backref='media', lazy=True, cascade='all, delete-orphan', uselist=False)
     box_office = db.relationship('BoxOffice', backref='media', lazy=True, cascade='all, delete-orphan', uselist=False)
     country_box_offices = db.relationship('CountryBoxOffice', backref='media', lazy=True, cascade='all, delete-orphan')
+    awards = db.relationship('MediaAward', backref='media', lazy=True, cascade='all, delete-orphan', uselist=False)
     
     def to_dict(self):
         return {
@@ -82,7 +83,8 @@ class Media(db.Model):
             'runtime_minutes': self.runtime_minutes,
             'genres': [g.to_dict() for g in self.genres],
             'ratings': self.ratings.to_dict() if self.ratings else None,
-            'box_office': self.box_office.to_dict() if self.box_office else None
+            'box_office': self.box_office.to_dict() if self.box_office else None,
+            'awards': self.awards.to_dict() if self.awards else None
         }
 
 # Media Ratings Model
@@ -113,6 +115,27 @@ class MediaRating(db.Model):
             'audience_summary': self.audience_summary,
             'ai_critics_summary': self.ai_critics_summary,
             'ai_audience_summary': self.ai_audience_summary
+        }
+
+# Media Awards Model
+class MediaAward(db.Model):
+    __tablename__ = 'media_awards'
+
+    id = db.Column(db.Integer, primary_key=True)
+    media_id = db.Column(db.Integer, db.ForeignKey('media.id'), nullable=False, unique=True)
+    raw_text = db.Column(db.Text)
+    parsed_summary = db.Column(db.Text)  # JSON string
+    notable_awards = db.Column(db.Text)
+    last_updated = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'media_id': self.media_id,
+            'raw_text': self.raw_text,
+            'parsed_summary': self.parsed_summary,
+            'notable_awards': self.notable_awards,
+            'last_updated': self.last_updated.isoformat() if self.last_updated else None
         }
 
 # Box Office Model
