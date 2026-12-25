@@ -1,7 +1,7 @@
 from flask import Flask
 from flask_cors import CORS
 from config import Config
-from models import db
+from models import db, Genre
 import os
 
 app = Flask(__name__)
@@ -34,6 +34,26 @@ def health():
 # Create Tables
 with app.app_context():
     db.create_all()
+    # Seed the 12 genres once, if the table is empty
+    if not Genre.query.first():
+        seed = [
+            ('Action', 'High-energy films with combat and adventure'),
+            ('Romance', 'Love stories and emotional connections'),
+            ('Supernatural', 'Magic, ghosts, and paranormal elements'),
+            ('Comedy', 'Humor and funny moments'),
+            ('Drama', 'Emotional and serious storylines'),
+            ('Thriller', 'Suspenseful and intense plots'),
+            ('Sci-Fi', 'Science fiction and futuristic concepts'),
+            ('Horror', 'Scary and frightening content'),
+            ('Fantasy', 'Magical worlds and mythical creatures'),
+            ('Documentary', 'Real-life stories and educational content'),
+            ('Adventure', 'Exciting journeys and explorations'),
+            ('Crime', 'Detective and crime-solving stories'),
+        ]
+        for name, desc in seed:
+            db.session.add(Genre(name=name, description=desc))
+        db.session.commit()
+        print("Seeded 12 genres!")
     print("Database initialized!")
 
 if __name__ == '__main__':

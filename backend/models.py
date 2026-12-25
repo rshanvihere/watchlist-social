@@ -50,6 +50,12 @@ class Genre(db.Model):
         }
 
 # Media Model (Movies/Series)
+# Join table: Media <-> Genres (many-to-many)
+media_genres = db.Table(
+    'media_genres',
+    db.Column('media_id', db.Integer, db.ForeignKey('media.id'), primary_key=True),
+    db.Column('genre_id', db.Integer, db.ForeignKey('genres.id'), primary_key=True)
+)
 class Media(db.Model):
     __tablename__ = 'media'
     
@@ -64,7 +70,7 @@ class Media(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     
     # Relationships
-    genres = db.relationship('Genre', secondary='media_genres', lazy='subquery')
+    genres = db.relationship('Genre', secondary=media_genres, lazy='select')
     watchlist_entries = db.relationship('Watchlist', backref='media', lazy=True, cascade='all, delete-orphan')
     recommendations = db.relationship('Recommendation', backref='media', lazy=True, cascade='all, delete-orphan')
     ratings = db.relationship('MediaRating', backref='media', lazy=True, cascade='all, delete-orphan', uselist=False)

@@ -91,8 +91,8 @@ const auth = {
     },
     
     redirect() {
-        if (this.currentUser) {
-            window.location.href = 'pages/dashboard.html';
+    if (this.currentUser && !window.location.pathname.includes('/pages/')) {
+        window.location.href = '/pages/dashboard.html';
         }
     },
     
